@@ -29,16 +29,16 @@ const STATUS_LABEL_FALLBACK: Record<string, string> = {
 /** Process-lifetime cache of the instance's status labels (only cached on success). */
 let statusLabelCache: Record<string, string> | null = null;
 
-async function loadStatusLabels(): Promise<Record<string, string>> {
-  if (statusLabelCache) return statusLabelCache;
+async function loadStatusLabels(projectId?: number): Promise<Record<string, string>> {
+  if (!projectId && statusLabelCache) return statusLabelCache;
   try {
-    const raw = await fetchStatusLabels();
+    const raw = await fetchStatusLabels(projectId);
     const map: Record<string, string> = {};
     for (const [id, def] of Object.entries(raw)) {
       if (def?.name) map[id] = def.name;
     }
     if (Object.keys(map).length) {
-      statusLabelCache = map;
+      if (!projectId) statusLabelCache = map;
       return map;
     }
   } catch {
@@ -47,7 +47,9 @@ async function loadStatusLabels(): Promise<Record<string, string>> {
   return STATUS_LABEL_FALLBACK;
 }
 
-export function statusLabel(t: Pick<LeantimeTicket, "status">, labels?: Record<string, string>): string {
+export function statusLabel(t: Pick<LeantimeTicket, "status" | "statusLabel">, labels?: Record<string, string>): string {
+  // getAll decorates each row with its own project's labels.
+  if (t.statusLabel) return t.statusLabel;
   const raw = String(t.status ?? "");
   const map = labels ?? STATUS_LABEL_FALLBACK;
   return map[raw] ?? STATUS_LABEL_FALLBACK[raw] ?? (raw ? `status ${raw}` : "unknown");
@@ -66,18 +68,27 @@ const NAMED_ENTITIES: Record<string, string> = {
 
 export function decodeEntities(s: string): string {
   return s
-    .replace(/&#x([0-9a-f]+);/gi, (_, h) => String.fromCodePoint(parseInt(h, 16)))
-    .replace(/&#(\d+);/g, (_, d) => String.fromCodePoint(parseInt(d, 10)))
+    .replace(/&#(?:x([0-9a-f]+)|(\d+));/gi, (entity, hex, decimal) => {
+      const point = hex ? parseInt(hex, 16) : Number(decimal);
+      return point <= 0x10ffff ? String.fromCodePoint(point) : entity;
+    })
     .replace(/&([a-z]+);/gi, (m, name) => NAMED_ENTITIES[name.toLowerCase()] ?? m)
     .replace(/&amp;/gi, "&");
 }
 
 export function stripHtml(s: string): string {
-  return decodeEntities(s.replace(/<[^>]+>/g, ""))
+  return decodeEntities(s.replace(/<br\b[^>]*>/gi, "\n").replace(/<[^>]+>/g, ""))
     .replace(/\r/g, "")
     .replace(/\n{3,}/g, "\n\n")
     .replace(/[ \t]+/g, " ")
     .trim();
+}
+
+/** Escape plain text before sending it to Leantime's HTML fields. */
+export function textToHtml(body: string): string {
+  if (!body) return "";
+  return "<p>" + body.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+    .replace(/\r\n?|\n/g, "<br>") + "</p>";
 }
 
 function isZeroDate(s?: string | null): boolean {
@@ -88,7 +99,7 @@ function fmtDate(s?: string | null): string {
   return isZeroDate(s) ? "—" : String(s).split(" ")[0];
 }
 
-function ticketUrl(id: string | number): string {
+export function ticketUrl(id: string | number): string {
   const { baseUrl } = leantimeConfig();
   return `${baseUrl.replace(/\/$/, "")}/#/tickets/showTicket/${id}`;
 }
@@ -99,6 +110,23 @@ function headlineOf(t: LeantimeTicket): string {
 
 /** Max length of the description snippet shown in list results (preview-like). */
 const SNIPPET_MAX = 200;
+
+export function ticketFields(t: LeantimeTicket) {
+  return {
+    projectId: t.projectId ?? null,
+    type: t.type ?? null,
+    statusId: t.status ?? null,
+    assigneeId: t.editorId ?? null,
+    priority: t.priority ?? null,
+    sprintId: t.sprint ?? null,
+    milestoneId: t.milestoneid ?? null,
+    parentTicketId: t.dependingTicketId ?? null,
+    planHours: t.planHours ?? null,
+    remainingHours: t.hourRemaining ?? null,
+    storyPoints: t.storypoints ?? null,
+    tags: String(t.tags ?? "").split(",").map(s => s.trim()).filter(Boolean),
+  };
+}
 
 export interface TicketSummary {
   id: string | number;
@@ -111,8 +139,9 @@ export interface TicketSummary {
   description: string;
 }
 
-export interface TicketDetail extends TicketSummary {
+export interface TicketDetail extends TicketSummary, ReturnType<typeof ticketFields> {
   markdown: string;
+  acceptanceCriteria: string;
 }
 
 function summarize(t: LeantimeTicket, labels?: Record<string, string>): TicketSummary {
@@ -207,10 +236,13 @@ export async function listUsers(): Promise<UserSummary[]> {
 
 /** Full detail (description + PR markdown) for one ticket, or null if missing. */
 export async function getTicketDetail(id: string | number): Promise<TicketDetail | null> {
-  const [labels, t] = await Promise.all([loadStatusLabels(), fetchTicket(id)]);
+  const t = await fetchTicket(id);
   if (!t) return null;
+  const labels = await loadStatusLabels(Number(t.projectId) || undefined);
   return {
     ...summarize(t, labels),
+    ...ticketFields(t),
+    acceptanceCriteria: stripHtml(String(t.acceptanceCriteria ?? "")),
     description: stripHtml(String(t.description ?? "")),
     markdown: ticketMarkdown(t, labels),
   };

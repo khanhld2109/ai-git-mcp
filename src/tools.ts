@@ -3,9 +3,9 @@
  */
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
-import { CHARACTER_LIMIT } from "./constants.js";
+import { registerTicketTools } from "./ticket-tools.js";
+import { fail, ok } from "./tool-response.js";
 import {
-  CommandError,
   commit,
   createBranch,
   createOrUpdatePr,
@@ -18,30 +18,6 @@ import {
 } from "./git.js";
 import { postPr, resolveMentions, sendMessage } from "./slack.js";
 import { getTicketDetail, listMyTickets, listUsers } from "./tickets.js";
-
-type ToolResponse = {
-  content: { type: "text"; text: string }[];
-  structuredContent?: Record<string, unknown>;
-  isError?: boolean;
-};
-
-/** Wrap structured data as a JSON tool response, truncating oversized text. */
-function ok(data: Record<string, unknown>): ToolResponse {
-  let text = JSON.stringify(data, null, 2);
-  if (text.length > CHARACTER_LIMIT) {
-    text = `${text.slice(0, CHARACTER_LIMIT)}\n…[response truncated at ${CHARACTER_LIMIT} chars]`;
-  }
-  return { content: [{ type: "text", text }], structuredContent: data };
-}
-
-/** Turn any thrown error into an actionable, non-throwing tool error. */
-function fail(error: unknown): ToolResponse {
-  const msg =
-    error instanceof CommandError || error instanceof Error
-      ? error.message
-      : String(error);
-  return { content: [{ type: "text", text: `Error: ${msg}` }], isError: true };
-}
 
 const repoPath = z
   .string()
@@ -126,12 +102,12 @@ Returns JSON: { count, users: [{ id, name, username, isConfigured }] }
       title: "Get Leantime Ticket",
       description: `Fetch one Leantime ticket's full detail, including an HTML-stripped description and a PR-ready markdown block.
 
-Use this for context when writing a commit/PR, or to preview the markdown that gets embedded in a PR body. Read-only.
+Use this for context when writing a commit/PR, or to preview the markdown that gets embedded in a PR body. For comments and replies use leantime_list_comments. Read-only.
 
 Args:
   - id (string|number): the ticket id
 
-Returns JSON: { id, headline, description, statusLabel, dueDate, url, markdown } or { found: false }`,
+Returns ticket details including projectId, statusId, statusLabel, assigneeId, priority, dates, estimates, tags, acceptanceCriteria, url and markdown, or { found: false }.`,
       inputSchema: { id: z.union([z.string(), z.number()]).describe("Ticket id") },
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true },
     },
@@ -145,6 +121,8 @@ Returns JSON: { id, headline, description, statusLabel, dueDate, url, markdown }
       }
     }
   );
+
+  registerTicketTools(server);
 
   // -- Git: read ------------------------------------------------------------
 

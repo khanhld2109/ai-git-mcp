@@ -57,7 +57,7 @@ You do **not** need to clone this repo. `npx` fetches and builds it for you (see
 
 ### 2. Add the server to your client
 
-Pick your client. The `npx -y github:BenBen2109/ai-git-mcp` command downloads this repo, builds
+Pick your client. The `npx -y github:khanhld2109/ai-git-mcp` command downloads this repo, builds
 it once, caches it, and runs it — no manual clone or build.
 
 <details open>
@@ -70,7 +70,7 @@ claude mcp add ai-git \
   -e LEANTIME_BASE_URL=https://leantime.example.com \
   -e LEANTIME_API_KEY=your-key \
   -e LEANTIME_USER_ID=123 \
-  -- npx -y github:BenBen2109/ai-git-mcp
+  -- npx -y github:khanhld2109/ai-git-mcp
 ```
 
 **Option B — edit `.mcp.json`** (project root) or `~/.claude.json` (global):
@@ -80,7 +80,7 @@ claude mcp add ai-git \
   "mcpServers": {
     "ai-git": {
       "command": "npx",
-      "args": ["-y", "github:BenBen2109/ai-git-mcp"],
+      "args": ["-y", "github:khanhld2109/ai-git-mcp"],
       "env": {
         "LEANTIME_BASE_URL": "https://leantime.example.com",
         "LEANTIME_API_KEY": "your-key",
@@ -101,27 +101,27 @@ Edit `~/.codex/config.toml`:
 ```toml
 [mcp_servers.ai-git]
 command = "npx"
-args = ["-y", "github:BenBen2109/ai-git-mcp"]
+args = ["-y", "github:khanhld2109/ai-git-mcp"]
 env = { LEANTIME_BASE_URL = "https://leantime.example.com", LEANTIME_API_KEY = "your-key", LEANTIME_USER_ID = "123" }
 ```
 
 </details>
 
-> **Pin a version** by appending a tag/branch/commit: `github:BenBen2109/ai-git-mcp#v1.0.0`.
+> **Pin a version** by appending a tag/branch/commit: `github:khanhld2109/ai-git-mcp#v1.0.0`.
 > The first launch is slower (it builds once); later launches use the npx cache.
 
 ### 3. Restart and verify
 
 Restart the client (or reload the MCP config). Then check the server is connected:
 
-- **Claude Code:** run `/mcp` — `ai-git` should show **14 tools** and **4 prompts**.
+- **Claude Code:** run `/mcp` — `ai-git` should show **30 tools** and **4 prompts**.
 - **Codex:** the `ai-git` tools appear in the tool list at startup.
 
 ## Configuration (env)
 
 | Variable | Required | Meaning |
 |-|-|-|
-| `LEANTIME_BASE_URL` | ticket tools | e.g. `https://leantime.example.com` |
+| `LEANTIME_BASE_URL` | ticket tools | Use the final URL, e.g. `https://leantime.example.com`. The client rejects redirects to protect the API key. |
 | `LEANTIME_API_KEY` | ticket tools | sent as the `x-api-key` header |
 | `LEANTIME_USER_ID` | recommended | numeric id used to filter *your* tickets |
 | `LEANTIME_PICK_LIMIT` | optional | max tickets listed (default 30) |
@@ -205,8 +205,7 @@ Boundaries: never approves or merges, never changes code without approval.
 
 ## Tools reference
 
-All tools return JSON. Each accepts an optional `repo_path` (defaults to the server's working
-directory) unless noted.
+All tools return JSON. Git tools accept an optional `repo_path` (defaults to the server's working directory).
 
 ### Leantime
 
@@ -214,7 +213,69 @@ directory) unless noted.
 |-|-|-|
 | `leantime_list_users` | — | `{ count, users: [{ id, name, username, isConfigured }] }` (setup helper to find your `LEANTIME_USER_ID`) |
 | `leantime_list_my_tickets` | `limit?` (1–100), `assignee_id?` | `{ count, assigneeId, filtered, tickets: [{ id, headline, statusLabel, projectName, assignee, dueDate, url, description }] }` (description is a ~200-char snippet, like the fzf preview; `filtered:false` means no `LEANTIME_USER_ID` and no `assignee_id` → all tickets) |
-| `leantime_get_ticket` | `id` | `{ found, id, headline, description, statusLabel, dueDate, url, markdown }` |
+| `leantime_get_ticket` | `id` | Ticket detail including project, status and assignee IDs, estimates, tags, acceptance criteria, URL and PR markdown. Includes archived tickets. |
+| `leantime_list_projects` | — | Visible project names and IDs |
+| `leantime_list_project_members` | `project_id` | Project members and IDs for assignment |
+| `leantime_list_sprints` | `project_id` | Sprint names, IDs and dates |
+| `leantime_list_statuses` | `ticket_id` or `project_id` | Project status names, IDs and types. Includes current status when given a ticket. |
+| `leantime_list_priorities` | — | Priority names and IDs |
+| `leantime_search_tickets` | `project_id`, `query?`, `status?`, `type?`, `assignee_id?`, `priority?`, `sprint_id?`, `milestone_id?`, `offset?`, `limit?` | Matching tickets, including archived tickets. Use `type: "milestone"` to find milestones. Default page size 25. |
+| `leantime_list_subtasks` | `ticket_id` | Direct children |
+| `leantime_create_ticket` | `project_id`, `headline`, `parent_ticket_id?`, optional fields below | Creates a ticket or subtask and returns the verified ticket |
+| `leantime_update_ticket` | `ticket_id`, at least one field below | `{ updated, changedFields, ticket }` |
+| `leantime_set_ticket_status` | `ticket_id`, `status` | Changes status, including completion and reopening |
+| `leantime_assign_ticket` | `ticket_id`, `assignee_id` | Assigns a member or clears the assignee with `null` |
+| `leantime_archive_ticket` | `ticket_id` | Archives via reserved status `-1`. Restore with `leantime_set_ticket_status`. |
+| `leantime_list_comments` | `ticket_id`, `parent_id?`, `offset?`, `limit?` | `{ ticketId, count, total, nextOffset, comments: [{ id, parentId, author, userId, date, text }] }` |
+| `leantime_add_comment` | `ticket_id`, `body` | Starts a thread. Returns `{ posted, ticketId, parentId, commentId }` |
+| `leantime_reply_comment` | `ticket_id`, `parent_id`, `body` | Replies in the selected thread. Returns `{ posted, ticketId, parentId, commentId }` |
+| `leantime_edit_comment` | `ticket_id`, `comment_id`, `body` | Replaces the text of a comment or reply |
+
+#### Creating and editing tickets
+
+Use the [Leantime Tickets API](https://docs.leantime.io/api/classes/leantime/domain/tickets/services/tickets/)
+with an API identity authorized for the project. Writes are immediate and may notify other members.
+Only publish changes the user requested. The server exposes no permanent delete tools.
+
+1. Read the ticket and its project options with `leantime_get_ticket({ "id": 42 })` and
+   `leantime_list_statuses({ "ticket_id": 42 })`. Status IDs vary by project.
+2. To change status, pass a listed ID or a unique name such as
+   `leantime_set_ticket_status({ "ticket_id": 42, "status": "In Progress" })`.
+3. To change several fields at once, call
+   `leantime_update_ticket({ "ticket_id": 42, "assignee_id": 8, "due_date": "2027-01-10", "remaining_hours": 2.5 })`.
+4. To add a subtask, call
+   `leantime_create_ticket({ "project_id": 5, "parent_ticket_id": 42, "headline": "Verify the fix" })`.
+   Omit `type` for subtasks. New tickets use the project's unique NEW status unless you supply a status.
+
+The create and update tools accept these fields directly alongside their required IDs.
+
+- `headline`, `description`, `acceptance_criteria` and `type` (`task`, `story` or `bug`). Text replaces the existing content.
+- `status`, `priority` (ID) and `tags` (array of names, replaces the full set, `[]` clears it).
+- `assignee_id`, `sprint_id`, `milestone_id` and `due_date` (`YYYY-MM-DD`). Send `null` to clear a value.
+- `plan_hours`, `remaining_hours` and `story_points` accept nonnegative numbers, including zero.
+
+Only changed fields are sent via `patchTicket`. For Leantime 3.8 the client uses `patch` only if
+the dispatcher explicitly reports that `patchTicket` does not exist. An unchanged ticket returns
+`updated: false`. The server reads back each created or updated ticket to verify the supplied fields.
+If confirmation fails, inspect the ticket before retrying. A write may already have succeeded.
+
+#### Ticket discussions
+
+These tools use the [Leantime Comments API](https://docs.leantime.io/api/classes/leantime/domain/comments/services/comments/)
+and the existing API key. Writes target Leantime 3.8+ and require permission to comment.
+
+- `leantime_list_comments({ "ticket_id": 42 })` returns comments and replies oldest first.
+  A top-level comment has `parentId: null`. Pages default to 50 rows (maximum 100).
+  Large pages shrink to fit the MCP text limit. Pass `nextOffset` as `offset` until it is null.
+  For a single comment over 25,000 characters, read the complete text from `structuredContent`.
+- `leantime_list_comments({ "ticket_id": 42, "parent_id": 8 })` returns only replies to comment 8.
+- `leantime_add_comment({ "ticket_id": 42, "body": "Ready for QA." })` starts a new thread.
+- `leantime_reply_comment({ "ticket_id": 42, "parent_id": 8, "body": "Verified." })` replies to comment 8.
+  If you select a reply, the tool posts to its root thread and returns that root's ID as `parentId`.
+
+Comment write tools publish plain text immediately under the API identity and may notify other users.
+Ask the user before posting. HTML is escaped and line breaks are preserved. Some servers acknowledge
+success without a new ID (`commentId: null`). If a request fails, check the discussion before retrying.
 
 ### Git — read-only
 
@@ -267,7 +328,7 @@ Notes:
 ## Local development
 
 ```bash
-git clone https://github.com/BenBen2109/ai-git-mcp
+git clone https://github.com/khanhld2109/ai-git-mcp
 cd ai-git-mcp
 npm install
 npm run build      # → dist/index.js
