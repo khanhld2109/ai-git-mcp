@@ -110,6 +110,20 @@ describe("Leantime ticket discussion via MCP", () => {
     });
   });
 
+  it("filters before paging when Leantime ignores parent or returns the root alongside replies", async () => {
+    const otherRoot = { ...root, id: "20" };
+    const otherReply = { ...child, id: 21, commentParent: "20" };
+    const second = { ...child, id: 10 };
+    results(ticket, [root], ticket, [root, otherRoot, otherReply, child, second],
+      ticket, [root, { ...otherReply, moduleId: 43 }]);
+    const args = { parent_id: 8, limit: 1 };
+    expect((await call(list, args)).structuredContent).toMatchObject({ count: 0, total: 0, comments: [] });
+    expect((await call(list, args)).structuredContent).toMatchObject({
+      count: 1, total: 2, nextOffset: 1, comments: [{ id: 9, parentId: 8 }],
+    });
+    expect((await call(list, args)).isError).toBe(true);
+  });
+
   it("moves long comments to the next page before the MCP text limit clips them", async () => {
     const rows = [root, child].map(row => ({ ...row, text: "a".repeat(13000) }));
     results(ticket, rows, ticket, rows);

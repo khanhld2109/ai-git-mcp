@@ -24,11 +24,20 @@ async function fetchComments(ticketId: number, parentId?: number) {
     parent: parentId ?? -1, // all levels in one request
   });
   const rows = z.array(commentRow).safeParse(result);
-  if (!rows.success || rows.data.some(row => row.moduleId !== ticketId ||
-      (parentId !== undefined && Number(row.commentParent) !== parentId))) {
-    throw new Error("Invalid Leantime comment response for ticket " + ticketId + ".");
+  if (!rows.success) {
+    // Name the failing field without returning any upstream values or comment text.
+    const [index, field] = rows.error.issues[0].path;
+    const row = Array.isArray(result) && typeof index === "number" ? result[index] : result;
+    const value = typeof field === "string" ? row?.[field] : row;
+    const kind = value === null ? "null" : value === "" ? "empty string" : typeof value;
+    throw new Error("Invalid Leantime comment response: " + (field ?? "list") + " (" + kind + ").");
   }
-  return rows.data;
+  if (rows.data.some(row => row.moduleId !== ticketId)) {
+    throw new Error("Leantime returned comments from a different ticket.");
+  }
+  // Some installations return the ticket's discussion even when a parent is supplied.
+  // Scope by parent before counting or paging, after verifying every row's ticket.
+  return parentId === undefined ? rows.data : rows.data.filter(row => row.commentParent === parentId);
 }
 
 function commentText(html: string) {
